@@ -4,7 +4,7 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-if ! command -v hub; then
+if ! command -v gh; then
     echo 'Error: GitHub command line tool is not installed.' >&2
     # Don't error. Might not even need it.
 fi
@@ -14,10 +14,8 @@ if [ -z "$BASE_BRANCH" ] || [ -z "$HEAD_BRANCH" ] || [ -z "$PR_NUMBER" ] || [ -z
     exit 1
 fi
 
-ERROR_FILE="errors.tmp"
-if [ -f "$ERROR_FILE" ]; then
-    rm "$ERROR_FILE"
-fi
+ERROR_FILE="$(mktemp)"
+trap 'rm -f "$ERROR_FILE"' EXIT
 
 REL_PATTERN='^release([0-9]+\.[0-9]+)$'           # release20.11
 SNAP_PATTERN='^release([0-9]+\.[0-9]+)-SNAPSHOT$' # release20.11-SNAPSHOT
@@ -79,7 +77,7 @@ fi
 if [ "$(wc -l <"${ERROR_FILE}")" -gt 0 ]; then
     cat "$ERROR_FILE" >&2
     if [ "$PR_NUMBER" != "TEST" ]; then
-        hub api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --field "body=@${ERROR_FILE}"
+        gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --field "body=@${ERROR_FILE}"
     else
         exit 1 # Allow easier testing
     fi

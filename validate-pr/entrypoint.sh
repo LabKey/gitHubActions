@@ -5,4 +5,6 @@ if [ -z "$GITHUB_TOKEN" ]; then
   exit 1
 fi
 
-bash -c "/validate_pr.sh $*"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+exec "${SCRIPT_DIR}/validate_pr.sh" "$@"

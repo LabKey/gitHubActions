@@ -21,11 +21,18 @@ inputs:
     description: GitHub token secret
     required: true
 runs:
-  using: 'docker'
-  image: 'Dockerfile'
-  args:
-    - ${{ inputs.pr_number }}
-    - ${{ inputs.merge_branch }}
-    - ${{ inputs.target_branch }}
-  env:
-    GITHUB_TOKEN: ${{ inputs.github_token }}
+  using: 'composite'
+  steps:
+    - name: Merge PR
+      shell: bash
+      run: |
+        "$GITHUB_ACTION_PATH/entrypoint.sh" \
+          "$PR_NUMBER" "$MERGE_BRANCH" "$TARGET_BRANCH"
+      env:
+        PR_NUMBER: ${{ inputs.pr_number }}
+        MERGE_BRANCH: ${{ inputs.merge_branch }}
+        TARGET_BRANCH: ${{ inputs.target_branch }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ inputs.github_token }}
+        GH_REPO: ${{ github.repository }}
+        GH_PROMPT_DISABLED: '1'

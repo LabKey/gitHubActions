@@ -22,11 +22,17 @@ inputs:
     description: GitHub token secret
     required: true
 runs:
-  using: 'docker'
-  image: 'Dockerfile'
-  env:
-    PR_NUMBER: ${{ inputs.pr_number }}
-    PR_TITLE: ${{ inputs.pr_title }}
-    BASE_BRANCH: ${{ inputs.pr_base }}
-    HEAD_BRANCH: ${{ inputs.pr_head }}
-    GITHUB_TOKEN: ${{ inputs.github_token }}
+  using: 'composite'
+  steps:
+    - name: Validate PR branches
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/entrypoint.sh"'
+      env:
+        PR_NUMBER: ${{ inputs.pr_number }}
+        PR_TITLE: ${{ inputs.pr_title }}
+        BASE_BRANCH: ${{ inputs.pr_base }}
+        HEAD_BRANCH: ${{ inputs.pr_head }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ inputs.github_token }}
+        GH_REPO: ${{ github.repository }}
+        GH_PROMPT_DISABLED: '1'

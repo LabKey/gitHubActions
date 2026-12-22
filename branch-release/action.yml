@@ -10,7 +10,13 @@ inputs:
     description: GitHub token secret. Used to create branches and pull requests
     required: true
 runs:
-  using: 'docker'
-  image: 'Dockerfile'
-  env:
-    GITHUB_TOKEN: ${{ inputs.github_token }}
+  using: 'composite'
+  steps:
+    - name: Create branches and PRs
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/entrypoint.sh"'
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ inputs.github_token }}
+        GH_REPO: ${{ github.repository }}
+        GH_PROMPT_DISABLED: '1'
