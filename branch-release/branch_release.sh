@@ -4,7 +4,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-if ! command -v hub; then
+if ! command -v gh; then
   echo 'Error: GitHub command line tool is not installed.' >&2
   exit 1
 fi
@@ -45,10 +45,6 @@ else
 fi
 
 
-# RexEx for extracting branch information from GitHub compare JSON response
-# $> hub api repos/{owner}/{repo}/compare/develop...${GITHUB_SHA}) | grep -oE ${AHEAD_BY_EXP} | cut -d':' -f 2
-AHEAD_BY_EXP='"ahead_by":\d+'
-
 # Get patch number from tag '19.3.11' => '11'
 PATCH_NUMBER="$( echo "$TAG" | cut -d'.' -f3- | grep -oE '(^[0-9]+$)' )"
 
@@ -60,14 +56,20 @@ FORCED_TARGET_RELEASE="$( echo "$TAG" | cut -d'.' -f3- | grep -oE '(^_[0-9]+\.[0
 SNAPSHOT_BRANCH="release${RELEASE_NUM}-SNAPSHOT"
 RELEASE_BRANCH="release${RELEASE_NUM}"
 
-# Formats lines to be piped into message of 'hub pull-request'
-function pr_msg() {
-    echo "[bot] $1" # First parameter is PR title
-    echo "" # Blank line represents end of PR title
-    shift 1 # Remove title from parameter list
-    for value in "$@"; do
-        echo "$value"
-    done
+# Creates a pull request assigned to the release bot
+# Usage: create_pr <title> <head> <base> [body line]...
+function create_pr() {
+	local title="$1"
+	local head="$2"
+	local base="$3"
+	shift 3 # Remaining parameters are lines of the PR body
+	printf '%s\n' "$@" | gh pr create \
+		--title "[bot] ${title}" \
+		--head "$head" \
+		--base "$base" \
+		--assignee "$ASSIGNEE" \
+		--reviewer "$REVIEWER" \
+		--body-file -
 }
 
 # echos the 'labkeyVersion' property from gradle.properties
@@ -127,10 +129,9 @@ function update_snapshot_version() {
 		echo "Failed to push merge branch: ${branch}" >&2
 		exit 1
 	fi
-	if ! pr_msg "Update labkeyVersion to ${next_version}" \
+	if ! create_pr "Update labkeyVersion to ${next_version}" "$branch" develop \
 		"_Generated automatically._" \
-		"**Approval will trigger automatic merge.**" \
-		| hub pull-request -f -h "$branch" -b develop -a "$ASSIGNEE" -r "$REVIEWER" -F -;
+		"**Approval will trigger automatic merge.**";
 	then
 		echo "Failed to create pull request for ${branch}" >&2
 		exit 1
@@ -168,18 +169,21 @@ function increment_version() {
     echo "${major}.${minor}"
 }
 
-git config --global user.name "github-actions"
-git config --global user.email "teamcity@labkey.com"
+export GIT_AUTHOR_NAME="github-actions"
+export GIT_AUTHOR_EMAIL="teamcity@labkey.com"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
 # Just create release branches if they don't exist. Use API to check because branches aren't present in shallow clone.
-if ! hub api "repos/{owner}/{repo}/branches/${SNAPSHOT_BRANCH}"; then
+if ! gh api "repos/{owner}/{repo}/branches/${SNAPSHOT_BRANCH}"; then
 	# Check to see if TeamCity tagged the wrong branch
-	AHEAD_DEVELOP="$(hub api "repos/{owner}/{repo}/compare/develop...${GITHUB_SHA}" | grep -oE "${AHEAD_BY_EXP}" | cut -d':' -f 2)"
-	echo ""
-	if [ -z "$AHEAD_DEVELOP" ]; then
+	# On an HTTP error gh prints the error JSON instead of applying --jq
+	if ! AHEAD_DEVELOP="$(gh api "repos/{owner}/{repo}/compare/develop...${GITHUB_SHA}" --jq '.ahead_by')" \
+		|| ! [[ "$AHEAD_DEVELOP" =~ ^[0-9]+$ ]]; then
 		echo "Unable to compare ${TAG} to develop." >&2
 		exit 1
 	fi
+	echo ""
 	if [ "$AHEAD_DEVELOP" -gt 0 ]; then
 		echo "${TAG} is ${AHEAD_DEVELOP} commits ahead of develop; refusing to create release branches." >&2
 		exit 1
@@ -187,7 +191,7 @@ if ! hub api "repos/{owner}/{repo}/branches/${SNAPSHOT_BRANCH}"; then
 
 	# Initial release branch creation (e.g. TAG=20.7.RC0)
 	echo "Create ${SNAPSHOT_BRANCH} branch."
-	hub api 'repos/{owner}/{repo}/git/refs' --raw-field "ref=refs/heads/${SNAPSHOT_BRANCH}" --raw-field "sha=${GITHUB_SHA}"
+	gh api 'repos/{owner}/{repo}/git/refs' --raw-field "ref=refs/heads/${SNAPSHOT_BRANCH}" --raw-field "sha=${GITHUB_SHA}"
 	SNAPSHOT_CREATED="$?"
 	echo ""
 
@@ -204,7 +208,7 @@ if ! hub api "repos/{owner}/{repo}/branches/${SNAPSHOT_BRANCH}"; then
 	fi
 
 	echo "Create ${RELEASE_BRANCH} branch."
-	hub api 'repos/{owner}/{repo}/git/refs' --raw-field "ref=refs/heads/${RELEASE_BRANCH}" --raw-field "sha=${GITHUB_SHA}"
+	gh api 'repos/{owner}/{repo}/git/refs' --raw-field "ref=refs/heads/${RELEASE_BRANCH}" --raw-field "sha=${GITHUB_SHA}"
 	RELEASE_CREATED="$?"
 	echo ""
 
@@ -282,18 +286,17 @@ else
 			git tag --force "$TAG"
 			git push --force origin "$TAG"
 		else
-			if ! hub api 'repos/{owner}/{repo}/git/refs' --raw-field "ref=refs/heads/${FF_BRANCH}" --raw-field "sha=${GITHUB_SHA}"; then
+			if ! gh api 'repos/{owner}/{repo}/git/refs' --raw-field "ref=refs/heads/${FF_BRANCH}" --raw-field "sha=${GITHUB_SHA}"; then
 				echo "Failed to create branch: ${FF_BRANCH}" >&2
 				exit 1
 			fi
 		fi
 		echo "Create pull request."
-		if ! pr_msg "Fast-forward for ${TAG}" \
+		if ! create_pr "Fast-forward for ${TAG}" "$FF_BRANCH" "$RELEASE_BRANCH" \
 			"_Generated automatically._" \
 			"**Approve all matching PRs simultaneously.**" \
 			"**Approval will trigger automatic merge.**" \
-			"View all PRs: https://internal.labkey.com/Scrumtime/Backlog/harvest-gitOpenPullRequests.view?branch=${FF_BRANCH}" \
-			| hub pull-request -f -h "$FF_BRANCH" -b "$RELEASE_BRANCH" -a "$ASSIGNEE" -r "$REVIEWER" -F -;
+			"View all PRs: https://internal.labkey.com/Scrumtime/Backlog/harvest-gitOpenPullRequests.view?branch=${FF_BRANCH}";
 		then
 			echo "Failed to create pull request for $FF_BRANCH" >&2
 			exit 1
@@ -399,13 +402,12 @@ if git merge --no-ff "$GITHUB_SHA" -m "Merge ${RELEASE_NUM} to ${NEXT_RELEASE}";
 		echo "Failed to push merge branch: ${MERGE_BRANCH}" >&2
 		exit 1
 	fi
-	if ! pr_msg "Merge ${RELEASE_NUM} to ${NEXT_RELEASE}" \
+	if ! create_pr "Merge ${RELEASE_NUM} to ${NEXT_RELEASE}" "$MERGE_BRANCH" "$TARGET_BRANCH" \
 		"_Generated automatically._" \
 		"Merging changes from: ${GITHUB_SHA}" \
 		"**Approve all matching PRs simultaneously.**" \
 		"**Approval will trigger automatic merge.**" \
-		"Verify all PRs before approving: https://internal.labkey.com/Scrumtime/Backlog/harvest-gitOpenPullRequests.view?branch=${MERGE_BRANCH}" \
-		| hub pull-request -f -h "$MERGE_BRANCH" -b "$TARGET_BRANCH" -a "$ASSIGNEE" -r "$REVIEWER" -F -;
+		"Verify all PRs before approving: https://internal.labkey.com/Scrumtime/Backlog/harvest-gitOpenPullRequests.view?branch=${MERGE_BRANCH}";
 	then
 		echo "Failed to create pull request for ${MERGE_BRANCH}" >&2
 		exit 1
@@ -421,8 +423,8 @@ else
 	then
 		echo "Failed to create/push placeholder branch for resolving conflicts: ${MERGE_BRANCH}" >&2
 		exit 1
-	elif ! pr_msg \
-		"Merge ${RELEASE_NUM} to ${NEXT_RELEASE} (Conflicts)" \
+	elif ! create_pr \
+		"Merge ${RELEASE_NUM} to ${NEXT_RELEASE} (Conflicts)" "$MERGE_BRANCH" "$TARGET_BRANCH" \
 		"_Automatic merge failed!_ Please merge \`${RELEASE_NUM}\` into \`${MERGE_BRANCH}\` and resolve conflicts manually." \
 		"\`\`\`" \
 		"git fetch" \
@@ -437,8 +439,7 @@ else
 		"\`\`\`" \
 		"**Approve all matching PRs simultaneously.**" \
 		"**Approval will trigger automatic merge.**" \
-		"Verify all PRs before approving: https://internal.labkey.com/Scrumtime/Backlog/harvest-gitOpenPullRequests.view?branch=${MERGE_BRANCH}" \
-		| hub pull-request -f -h "$MERGE_BRANCH" -b "$TARGET_BRANCH" -a "$ASSIGNEE" -r "$REVIEWER" -F -;
+		"Verify all PRs before approving: https://internal.labkey.com/Scrumtime/Backlog/harvest-gitOpenPullRequests.view?branch=${MERGE_BRANCH}";
 	then
 		echo "Failed to create pull request for ${MERGE_BRANCH}" >&2
 		exit 1

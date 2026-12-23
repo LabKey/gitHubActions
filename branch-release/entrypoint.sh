@@ -10,6 +10,8 @@ if [ -z "$GITHUB_WORKSPACE" ]; then
   exit 1
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 cd "$GITHUB_WORKSPACE" || exit 1
 
-bash -c "/branch_release.sh $*"
+exec "${SCRIPT_DIR}/branch_release.sh" "$@"
