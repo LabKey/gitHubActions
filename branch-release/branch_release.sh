@@ -177,12 +177,13 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 # Just create release branches if they don't exist. Use API to check because branches aren't present in shallow clone.
 if ! gh api "repos/{owner}/{repo}/branches/${SNAPSHOT_BRANCH}"; then
 	# Check to see if TeamCity tagged the wrong branch
-	AHEAD_DEVELOP="$(gh api "repos/{owner}/{repo}/compare/develop...${GITHUB_SHA}" --jq '.ahead_by')"
-	echo ""
-	if [ -z "$AHEAD_DEVELOP" ]; then
+	# On an HTTP error gh prints the error JSON instead of applying --jq
+	if ! AHEAD_DEVELOP="$(gh api "repos/{owner}/{repo}/compare/develop...${GITHUB_SHA}" --jq '.ahead_by')" \
+		|| ! [[ "$AHEAD_DEVELOP" =~ ^[0-9]+$ ]]; then
 		echo "Unable to compare ${TAG} to develop." >&2
 		exit 1
 	fi
+	echo ""
 	if [ "$AHEAD_DEVELOP" -gt 0 ]; then
 		echo "${TAG} is ${AHEAD_DEVELOP} commits ahead of develop; refusing to create release branches." >&2
 		exit 1
