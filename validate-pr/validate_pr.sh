@@ -15,6 +15,7 @@ if [ -z "$BASE_BRANCH" ] || [ -z "$HEAD_BRANCH" ] || [ -z "$PR_NUMBER" ] || [ -z
 fi
 
 ERROR_FILE="errors.tmp"
+# Create or empty the file; later checks read it even when nothing is written to it
 : >"$ERROR_FILE"
 
 REL_PATTERN='^release([0-9]+\.[0-9]+)$'           # release20.11
