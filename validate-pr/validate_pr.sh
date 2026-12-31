@@ -15,57 +15,60 @@ if [ -z "$BASE_BRANCH" ] || [ -z "$HEAD_BRANCH" ] || [ -z "$PR_NUMBER" ] || [ -z
 fi
 
 ERROR_FILE="errors.tmp"
-if [ -f "$ERROR_FILE" ]; then
-    rm "$ERROR_FILE"
-fi
+# Create or empty the file; later checks read it even when nothing is written to it
+: >"$ERROR_FILE"
 
 REL_PATTERN='^release([0-9]+\.[0-9]+)$'           # release20.11
 SNAP_PATTERN='^release([0-9]+\.[0-9]+)-SNAPSHOT$' # release20.11-SNAPSHOT
 FF_PATTERN='^ff_([0-9]+\.[0-9]+).+'               # ff_20.11.0
 FB_PATTERN='^fb_.+'                               # fb_newFeature_12345
 RFB_PATTERN='^([0-9]+\.[0-9]+)_fb_.+'             # 20.11_fb_backportFeature_12345
+PROTECTED_PATTERN='^(develop|release.*)$'         # develop, release20.11, release20.11-SNAPSHOT
 
-{
-    # 'fb_*' should target 'develop'
-    if [[ "$HEAD_BRANCH" =~ $FB_PATTERN ]]; then
-        if [ "$BASE_BRANCH" != "develop" ]; then
-            echo "**ERROR**: A pull request from \`${HEAD_BRANCH}\` is expected to target \`develop\`, not \`${BASE_BRANCH}\`"
-            if [[ "$BASE_BRANCH" =~ $SNAP_PATTERN ]] || [[ "$BASE_BRANCH" =~ $REL_PATTERN ]]; then
-                version=${BASH_REMATCH[1]}
-                echo "If this branch is intended for ${version}, it should be named \`${version}_${HEAD_BRANCH}\`"
+# Only protected branches have target branch rules
+if [[ "$BASE_BRANCH" =~ $PROTECTED_PATTERN ]]; then
+    {
+        # 'fb_*' should target 'develop'
+        if [[ "$HEAD_BRANCH" =~ $FB_PATTERN ]]; then
+            if [ "$BASE_BRANCH" != "develop" ]; then
+                echo "**ERROR**: A pull request from \`${HEAD_BRANCH}\` is expected to target \`develop\`, not \`${BASE_BRANCH}\`"
+                if [[ "$BASE_BRANCH" =~ $SNAP_PATTERN ]] || [[ "$BASE_BRANCH" =~ $REL_PATTERN ]]; then
+                    version=${BASH_REMATCH[1]}
+                    echo "If this branch is intended for ${version}, it should be named \`${version}_${HEAD_BRANCH}\`"
+                fi
             fi
+        # 'XX.Y_fb_*' should target 'releaseXX.Y-SNAPSHOT'
+        elif [[ "$HEAD_BRANCH" =~ $RFB_PATTERN ]]; then
+            version=${BASH_REMATCH[1]}
+            expected_branch="release${version}-SNAPSHOT"
+            if [ "$BASE_BRANCH" != "$expected_branch" ]; then
+                echo "**ERROR**: A pull request from \`${HEAD_BRANCH}\` is expected to target \`${expected_branch}\`, not \`${BASE_BRANCH}\`"
+            fi
+        # 'ff_XX.Y.Z' should target 'releaseXX.Y'
+        elif [[ "$HEAD_BRANCH" =~ $FF_PATTERN ]]; then
+            version=${BASH_REMATCH[1]}
+            expected_branch="release${version}"
+            if [ "$BASE_BRANCH" != "$expected_branch" ]; then
+                echo "**ERROR**: A pull request from \`${HEAD_BRANCH}\` is expected to target \`${expected_branch}\`, not \`${BASE_BRANCH}\`"
+                echo "_Note: \`ff_*\` branches are reserved for LabKey's semi-automated release process._"
+            fi
+        # Warn about non-standard branch targeting a release branch
+        elif [[ "$BASE_BRANCH" =~ $SNAP_PATTERN ]] || [[ "$BASE_BRANCH" =~ $REL_PATTERN ]]; then
+            version=${BASH_REMATCH[1]}
+            echo "**ERROR**: Branch doesn't match LabKey naming scheme: \`${HEAD_BRANCH}\`"
+            echo "A branch intended for \`${version}\` should be named something like \`${version}_fb_${HEAD_BRANCH}\`"
+        # Warn about non-standard branch targeting 'develop'
+        elif [ "$BASE_BRANCH" == "develop" ]; then
+            echo "**ERROR**: Branch doesn't match LabKey naming scheme: \`${HEAD_BRANCH}\`"
+            echo "A branch intended for \`develop\` should be named something like \`fb_${HEAD_BRANCH}\`"
         fi
-    # 'XX.Y_fb_*' should target 'releaseXX.Y-SNAPSHOT'
-    elif [[ "$HEAD_BRANCH" =~ $RFB_PATTERN ]]; then
-        version=${BASH_REMATCH[1]}
-        expected_branch="release${version}-SNAPSHOT"
-        if [ "$BASE_BRANCH" != "$expected_branch" ]; then
-            echo "**ERROR**: A pull request from \`${HEAD_BRANCH}\` is expected to target \`${expected_branch}\`, not \`${BASE_BRANCH}\`"
-        fi
-    # 'ff_XX.Y.Z' should target 'releaseXX.Y'
-    elif [[ "$HEAD_BRANCH" =~ $FF_PATTERN ]]; then
-        version=${BASH_REMATCH[1]}
-        expected_branch="release${version}"
-        if [ "$BASE_BRANCH" != "$expected_branch" ]; then
-            echo "**ERROR**: A pull request from \`${HEAD_BRANCH}\` is expected to target \`${expected_branch}\`, not \`${BASE_BRANCH}\`"
-            echo "_Note: \`ff_*\` branches are reserved for LabKey's semi-automated release process._"
-        fi
-    # Warn about non-standard branch targeting a release branch
-    elif [[ "$BASE_BRANCH" =~ $SNAP_PATTERN ]] || [[ "$BASE_BRANCH" =~ $REL_PATTERN ]]; then
-        version=${BASH_REMATCH[1]}
-        echo "**ERROR**: Branch doesn't match LabKey naming scheme: \`${HEAD_BRANCH}\`"
-        echo "A branch intended for \`${version}\` should be named something like \`${version}_fb_${HEAD_BRANCH}\`"
-    # Warn about non-standard branch targeting 'develop'
-    elif [ "$BASE_BRANCH" == "develop" ]; then
-        echo "**ERROR**: Branch doesn't match LabKey naming scheme: \`${HEAD_BRANCH}\`"
-        echo "A branch intended for \`develop\` should be named something like \`fb_${HEAD_BRANCH}\`"
-    fi
 
-    # Only 'ff_*' branches should target non-snapshot release branch
-    if [[ "$BASE_BRANCH" =~ $REL_PATTERN ]] && ! [[ "$HEAD_BRANCH" =~ $FF_PATTERN ]]; then
-        echo "_Note: Pull requests should not target non-snapshot release branches directly._"
-    fi
-} >>"$ERROR_FILE"
+        # Only 'ff_*' branches should target non-snapshot release branch
+        if [[ "$BASE_BRANCH" =~ $REL_PATTERN ]] && ! [[ "$HEAD_BRANCH" =~ $FF_PATTERN ]]; then
+            echo "_Note: Pull requests should not target non-snapshot release branches directly._"
+        fi
+    } >>"$ERROR_FILE"
+fi
 
 DEFAULT_TITLE="^Fb | fb "
 # Warn about using default pull request title
